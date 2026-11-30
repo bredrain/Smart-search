@@ -7,7 +7,11 @@ const MIN_SCORE = 0.2;
 const MAX_SOURCES = 3;
 
 function chatOptions() {
-    return { model: config.chatModel, reasoning_effort: config.reasoningEffort };
+    return {
+        model: config.chatModel,
+        reasoning_effort: config.reasoningEffort,
+        ...(config.chatServiceTier ? { service_tier: config.chatServiceTier } : {}),
+    };
 }
 
 function timer() {
@@ -34,42 +38,45 @@ function pickLanguage(site, lang) {
         || site.languages[0];
 }
 
-async function questionLanguage(question) {
+function searchLanguageRule(site) {
+    if (site.languages.length > 0) {
+        const codes = site.languages.map((code) => `"${code}"`).join(", ");
+        return `If the question is in one of the languages with the codes ${codes}, put it in "query" unchanged. Otherwise translate it into the language with the code "${site.languages[0]}".`;
+    }
+    if (site.language) {
+        return `Translate the question into ${site.language} and put it in "query". If it is already in that language, keep it unchanged.`;
+    }
+    return 'Put the question in "query" unchanged.';
+}
+
+async function readQuestion(site, question) {
     const completion = await openai.chat.completions.create({
         ...chatOptions(),
         response_format: { type: "json_object" },
         messages: [
-            { role: "system", content: 'Detect the language of the user\'s question. Reply in JSON: {"lang": "two-letter ISO 639-1 code"}' },
+            {
+                role: "system",
+                content: [
+                    "Detect the language of the user's question.",
+                    searchLanguageRule(site),
+                    'Reply in JSON: {"lang": "two-letter ISO 639-1 code of the question", "query": "the question for the search"}',
+                ].join("\n"),
+            },
             { role: "user", content: question },
         ],
     });
     track(config.chatModel, completion.usage);
     try {
-        return String(JSON.parse(completion.choices[0].message.content).lang || "").toLowerCase();
+        const data = JSON.parse(completion.choices[0].message.content);
+        return { lang: String(data.lang || "").toLowerCase(), query: String(data.query || "").trim() || question };
     } catch (err) {
-        return "";
+        return { lang: "", query: question };
     }
 }
 
-async function toSearchQuery(site, question, target) {
-    const language = target ? `the language with the code "${target}"` : site.language;
-    if (!language) return question;
-    const completion = await openai.chat.completions.create({
-        ...chatOptions(),
-        messages: [
-            { role: "system", content: `Translate the user's question into ${language}. If it is already in that language, return it unchanged. Return only the question, nothing else.` },
-            { role: "user", content: question },
-        ],
-    });
-    track(config.chatModel, completion.usage);
-    return completion.choices[0].message.content.trim();
-}
-
-export async function findChunks(site, question, lang, minScore = MIN_SCORE, asked, time) {
-    const language = asked ?? (site.languages.length > 0 ? await questionLanguage(question) : "");
-    const target = pickLanguage(site, language || lang);
-    const query = await toSearchQuery(site, question, target);
-    time?.mark("translate");
+export async function findChunks(site, question, lang, minScore = MIN_SCORE, read, time) {
+    const { lang: asked, query } = read ?? (await readQuestion(site, question));
+    const target = pickLanguage(site, asked || lang);
     const [vector] = await embed(query);
     time?.mark("embed");
     const filter = target
@@ -109,9 +116,10 @@ function readReply(content) {
 
 export async function answer(site, question, lang) {
     const time = timer();
-    const asked = await questionLanguage(question);
-    time.mark("language");
-    const found = await findChunks(site, question, lang, MIN_SCORE, asked, time);
+    const read = await readQuestion(site, question);
+    const asked = read.lang;
+    time.mark("question");
+    const found = await findChunks(site, question, lang, MIN_SCORE, read, time);
     const materials = found.length
         ? found.map((r, i) => `[${i + 1}] ${r.payload.title}\n${r.payload.text}`).join("\n\n---\n\n")
         : "(nothing found)";

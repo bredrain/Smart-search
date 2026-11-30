@@ -31,6 +31,7 @@ export const config = {
     vectorSize: Number(process.env.VECTOR_SIZE || 1536),
     chatModel: process.env.CHAT_MODEL || "gpt-6-luna",
     reasoningEffort: process.env.REASONING_EFFORT || "none",
+    chatServiceTier: process.env.CHAT_SERVICE_TIER || "",
     transcribeModel: process.env.TRANSCRIBE_MODEL || "gpt-transcribe",
     speechModel: process.env.SPEECH_MODEL || "gpt-realtime-2.1-mini",
     speechVoice: process.env.SPEECH_VOICE || "coral",
