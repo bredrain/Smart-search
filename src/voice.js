@@ -48,7 +48,7 @@ function toWav(pcm) {
     return Buffer.concat([header, pcm]);
 }
 
-export function speech(text, voice) {
+export function speech(text, voice, { onChunk, signal } = {}) {
     const input = String(text || "").trim().slice(0, 2000);
     if (!input) {
         return Promise.reject(httpError(400, "Text is empty"));
@@ -87,6 +87,7 @@ export function speech(text, voice) {
         }
 
         const timeout = setTimeout(() => finish(new Error("Speech timed out")), SPEECH_TIMEOUT);
+        signal?.addEventListener("abort", () => finish(httpError(499, "Speech cancelled")));
 
         socket.addEventListener("open", () => {
             send({
@@ -118,7 +119,9 @@ export function speech(text, voice) {
                 return;
             }
             if (data.type === "response.output_audio.delta") {
-                chunks.push(Buffer.from(data.delta, "base64"));
+                const chunk = Buffer.from(data.delta, "base64");
+                chunks.push(chunk);
+                onChunk?.(chunk);
             } else if (data.type === "response.done") {
                 track(config.speechModel, data.response?.usage, meter);
                 const status = data.response?.status;

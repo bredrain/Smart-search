@@ -27,6 +27,10 @@ function handle(fn) {
         try {
             await fn(req, res);
         } catch (err) {
+            if (res.headersSent) {
+                if (!err.expose) console.error(err.message);
+                return res.end();
+            }
             if (err.expose) {
                 return res.status(err.status).json({ error: err.message });
             }
@@ -246,7 +250,7 @@ server.post("/transcribe", express.raw({ type: () => true, limit: "1mb" }), hand
 }));
 
 server.post("/speak", handle(async (req, res) => {
-    const audio = await logged("speak", { ip: maskIp(req.ip) }, async () => {
+    await logged("speak", { ip: maskIp(req.ip) }, async () => {
         const site = requireSiteByKey(String(req.body?.key || ""));
         note({ site: site.id });
         checkOrigin(req, site);
@@ -254,10 +258,18 @@ server.post("/speak", handle(async (req, res) => {
             throw httpError(403, "Only chat answers can be read aloud");
         }
         checkLimits(site.id, req.ip);
-        return speech(req.body?.text, config.speechVoice);
+        const controller = new AbortController();
+        res.on("close", () => {
+            if (!res.writableFinished) controller.abort();
+        });
+        res.set({ "Content-Type": "audio/pcm", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
+        res.flushHeaders();
+        await speech(req.body?.text, config.speechVoice, {
+            signal: controller.signal,
+            onChunk: (chunk) => res.write(chunk),
+        });
     });
-    res.set("Content-Type", "audio/wav");
-    res.send(audio);
+    res.end();
 }));
 
 async function syncAll() {

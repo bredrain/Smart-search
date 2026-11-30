@@ -11,6 +11,7 @@
     const pageLang = (document.documentElement.lang || "").toLowerCase();
     const canRecord = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
     const MAX_RECORDING_MS = 30000;
+    const SPEECH_SAMPLE_RATE = 24000;
 
     const micIcon = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2z"/></svg>';
     const speakerIcon = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.06A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/></svg>';
@@ -76,13 +77,43 @@
         });
 
         let speakingButton = null;
-        let currentAudio = null;
+        let speechController = null;
+        let audioContext = null;
+        let playing = [];
+
+        function getAudioContext() {
+            if (!audioContext) {
+                const Context = window.AudioContext || window.webkitAudioContext;
+                if (!Context) return null;
+                audioContext = new Context();
+            }
+            if (audioContext.state === "suspended") audioContext.resume();
+            return audioContext;
+        }
 
         function stopSpeaking() {
-            if (currentAudio) currentAudio.pause();
-            currentAudio = null;
+            if (speechController) speechController.abort();
+            speechController = null;
+            for (const source of playing) {
+                try {
+                    source.stop();
+                } catch (err) {
+                }
+            }
+            playing = [];
             if (speakingButton) speakingButton.classList.remove("active");
             speakingButton = null;
+        }
+
+        function pcmToBuffer(context, bytes) {
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+            const samples = bytes.length / 2;
+            const buffer = context.createBuffer(1, samples, SPEECH_SAMPLE_RATE);
+            const channel = buffer.getChannelData(0);
+            for (let i = 0; i < samples; i++) {
+                channel[i] = view.getInt16(i * 2, true) / 32768;
+            }
+            return buffer;
         }
 
         async function speak(text, button) {
@@ -91,6 +122,10 @@
                 return;
             }
             stopSpeaking();
+            const context = getAudioContext();
+            if (!context) return;
+            const controller = new AbortController();
+            speechController = controller;
             speakingButton = button;
             button.classList.add("active");
             try {
@@ -98,22 +133,45 @@
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ key, text }),
+                    signal: controller.signal,
                 });
-                if (!response.ok) throw new Error("Speech failed");
-                const url = URL.createObjectURL(await response.blob());
-                if (speakingButton !== button) {
-                    URL.revokeObjectURL(url);
-                    return;
+                if (!response.ok || !response.body) throw new Error("Speech failed");
+                const reader = response.body.getReader();
+                let playAt = context.currentTime + 0.2;
+                let leftover = null;
+                let last = null;
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    let bytes = value;
+                    if (leftover) {
+                        const merged = new Uint8Array(leftover.length + bytes.length);
+                        merged.set(leftover);
+                        merged.set(bytes, leftover.length);
+                        bytes = merged;
+                        leftover = null;
+                    }
+                    if (bytes.length % 2) {
+                        leftover = bytes.slice(bytes.length - 1);
+                        bytes = bytes.slice(0, bytes.length - 1);
+                    }
+                    if (bytes.length === 0) continue;
+                    const source = context.createBufferSource();
+                    source.buffer = pcmToBuffer(context, bytes);
+                    source.connect(context.destination);
+                    playAt = Math.max(playAt, context.currentTime + 0.05);
+                    source.start(playAt);
+                    playAt += source.buffer.duration;
+                    playing.push(source);
+                    last = source;
                 }
-                const audio = new Audio(url);
-                currentAudio = audio;
-                audio.onended = () => {
-                    URL.revokeObjectURL(url);
-                    if (speakingButton === button) stopSpeaking();
+                if (speechController !== controller) return;
+                if (!last) throw new Error("No audio");
+                last.onended = () => {
+                    if (speechController === controller) stopSpeaking();
                 };
-                await audio.play();
             } catch (err) {
-                if (speakingButton === button) stopSpeaking();
+                if (speechController === controller) stopSpeaking();
             }
         }
 
@@ -233,6 +291,7 @@
                     return;
                 }
                 stopSpeaking();
+                getAudioContext();
                 let stream;
                 try {
                     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
