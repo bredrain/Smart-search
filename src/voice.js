@@ -1,6 +1,7 @@
 import { toFile } from "openai";
 import { config, openai } from "./config.js";
 import { httpError } from "./errors.js";
+import { currentMeter, note, track } from "./usage.js";
 
 const EXTENSIONS = {
     "audio/webm": "webm",
@@ -18,7 +19,9 @@ export async function transcribe(buffer, contentType) {
         throw httpError(400, "Unsupported audio format");
     }
     const file = await toFile(buffer, `question.${extension}`, { type });
+    note({ audioBytes: buffer.length });
     const result = await openai.audio.transcriptions.create({ file, model: config.transcribeModel });
+    track(config.transcribeModel, result.usage);
     return String(result.text || "").trim();
 }
 
@@ -53,6 +56,7 @@ export function speech(text, voice) {
     if (typeof WebSocket === "undefined") {
         return Promise.reject(new Error("Speech needs Node.js 22 or newer"));
     }
+    const meter = currentMeter();
     return new Promise((resolve, reject) => {
         const url = `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(config.speechModel)}`;
         const socket = new WebSocket(url, ["realtime", `openai-insecure-api-key.${config.openaiKey}`]);
@@ -72,7 +76,9 @@ export function speech(text, voice) {
             } else if (chunks.length === 0) {
                 reject(new Error("Speech returned no audio"));
             } else {
-                resolve(toWav(Buffer.concat(chunks)));
+                const pcm = Buffer.concat(chunks);
+                note({ characters: input.length, audioSeconds: Math.round(pcm.length / (SAMPLE_RATE * 2) * 10) / 10 }, meter);
+                resolve(toWav(pcm));
             }
         }
 
@@ -114,6 +120,7 @@ export function speech(text, voice) {
             if (data.type === "response.output_audio.delta") {
                 chunks.push(Buffer.from(data.delta, "base64"));
             } else if (data.type === "response.done") {
+                track(config.speechModel, data.response?.usage, meter);
                 const status = data.response?.status;
                 finish(status && status !== "completed" ? new Error(`Speech ${status}`) : undefined);
             } else if (data.type === "error") {

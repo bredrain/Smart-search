@@ -25,6 +25,8 @@ export const config = {
     perMinuteLimit: Number(process.env.PER_MINUTE_LIMIT || 10),
     dailyLimit: Number(process.env.DAILY_LIMIT || 300),
     reloadHours: Number(process.env.RELOAD_HOURS || 0),
+    logDays: Number(process.env.LOG_DAYS || 90),
+    logFullIp: process.env.LOG_FULL_IP === "true",
     embeddingModel: process.env.EMBEDDING_MODEL || "text-embedding-3-small",
     vectorSize: Number(process.env.VECTOR_SIZE || 1536),
     chatModel: process.env.CHAT_MODEL || "gpt-6-luna",

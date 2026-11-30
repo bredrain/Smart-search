@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { config, openai, qdrant } from "./config.js";
+import { track } from "./usage.js";
 
 const EMBED_BATCH = 64;
 const UPSERT_BATCH = 100;
@@ -12,6 +13,7 @@ export async function embed(texts) {
             model: config.embeddingModel,
             input: input.slice(i, i + EMBED_BATCH),
         });
+        track(config.embeddingModel, result.usage);
         vectors.push(...result.data.map((d) => d.embedding));
     }
     return vectors;

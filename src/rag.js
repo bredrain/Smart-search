@@ -1,5 +1,6 @@
 import { config, openai } from "./config.js";
 import { embed, search } from "./vectors.js";
+import { note, track } from "./usage.js";
 
 const TOP_K = 5;
 const MIN_SCORE = 0.2;
@@ -42,6 +43,7 @@ async function questionLanguage(question) {
             { role: "user", content: question },
         ],
     });
+    track(config.chatModel, completion.usage);
     try {
         return String(JSON.parse(completion.choices[0].message.content).lang || "").toLowerCase();
     } catch (err) {
@@ -59,6 +61,7 @@ async function toSearchQuery(site, question, target) {
             { role: "user", content: question },
         ],
     });
+    track(config.chatModel, completion.usage);
     return completion.choices[0].message.content.trim();
 }
 
@@ -121,11 +124,13 @@ export async function answer(site, question, lang) {
             { role: "user", content: question },
         ],
     });
+    track(config.chatModel, completion.usage);
     time.mark("answer");
     console.log(`Answer on ${site.id}: ${time.done()}`);
 
     const reply = readReply(completion.choices[0].message.content);
     const usedChunks = reply.used.map((n) => found[n - 1]).filter(Boolean);
     const sources = [...new Set(usedChunks.map((r) => r.payload.url).filter(Boolean))].slice(0, MAX_SOURCES);
+    note({ lang: asked, found: found.length, sources: sources.length });
     return { answer: reply.text, sources, found: found.length, lang: asked };
 }
