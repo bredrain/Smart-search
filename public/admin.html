@@ -228,13 +228,21 @@
             const form = el("form", {},
                 el("div", { class: "grid" },
                     field("name", "Name", site.name, { required: true }, "Shown in the chat header and used by the assistant"),
-                    field("wpUrl", "WordPress URL", site.wpUrl, { required: true, placeholder: "https://example.com" }),
+                    field("wpUrl", "Website URL", site.wpUrl, { required: true, placeholder: "https://example.com" }),
+                    el("label", {}, el("span", {}, "Pages source"),
+                        el("select", { name: "source" },
+                            el("option", { value: "wordpress", selected: site.source !== "sitemap" }, "WordPress"),
+                            el("option", { value: "sitemap", selected: site.source === "sitemap" }, "Sitemap (Kirby and other sites)")
+                        ),
+                        el("small", {}, "WordPress: pages are listed through the WordPress API. Sitemap: pages are listed from sitemap.xml")
+                    ),
+                    field("sitemapUrl", "Sitemap URL", site.sitemapUrl, { placeholder: site.wpUrl ? `${site.wpUrl}/sitemap.xml` : "https://example.com/sitemap.xml" }, "Only for Sitemap. Empty = Website URL + /sitemap.xml"),
                     field("wpUser", "HTTP user", site.wpUser, { autocomplete: "off" }, "Only if the site is closed with a password"),
                     field("wpPass", "HTTP password", "", { type: "password", autocomplete: "new-password", placeholder: site.hasPassword ? "Leave empty to keep the current password" : "" }),
-                    field("postTypes", "Post types", (site.postTypes || ["posts", "pages"]).join(", "), {}, "Comma separated, e.g. posts, pages"),
+                    field("postTypes", "Post types", (site.postTypes || ["posts", "pages"]).join(", "), {}, "Only for WordPress. Comma separated, e.g. posts, pages"),
                     field("contact", "Contact", site.contact, { placeholder: "info@example.com" }, "Suggested when the assistant does not know the answer"),
                     field("language", "Site language", site.language, { placeholder: "English" }, "For single-language sites: questions are translated to this language before search. Leave empty to skip"),
-                    field("languages", "Languages (WPML)", (site.languages || []).join(", "), { placeholder: "de, en" }, "For multilingual sites: language codes, the main language first. Each language is loaded separately"),
+                    field("languages", "Languages", (site.languages || []).join(", "), { placeholder: "de, en" }, "For multilingual sites: language codes, the main language first. WordPress (WPML): each language is loaded separately. Sitemap: the language is taken from each page"),
                     field("contentSelector", "Content area", site.contentSelector || "main", {}, "Which part of a page is loaded, as a CSS selector: main, #content, .page-content. Several separated by commas, the first one found is used. Check it with Page preview in Test"),
                     field("removeSelectors", "Remove from content", site.removeSelectors, { placeholder: ".booking-bar, .slick-cloned" }, "Blocks to cut out of every page, as CSS selectors separated by commas: booking widgets, sliders, cookie banners"),
                     field("allowedOrigins", "Allowed websites", (site.allowedOrigins || []).join(", "), { placeholder: "https://example.com" }, "Where the widget may work. Comma separated, no slash at the end. Empty = everywhere")
@@ -318,7 +326,7 @@
                     el("div", {}, el("b", {}, site.documents.length), el("span", { class: "muted" }, "documents"))
                 ),
                 el("p", { class: failed ? "error" : "muted" }, lastSyncText(site)),
-                el("div", { class: "row" }, syncButton, el("span", { class: "muted" }, "Loads all posts and pages from WordPress again"))
+                el("div", { class: "row" }, syncButton, el("span", { class: "muted" }, site.source === "sitemap" ? "Loads all pages from the sitemap again" : "Loads all posts and pages from WordPress again"))
             );
         }
 

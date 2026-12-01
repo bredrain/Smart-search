@@ -3,10 +3,33 @@ import { htmlToText } from "./text.js";
 const ALWAYS_REMOVE = ["nav", "form", "button", "select", "svg", "iframe", "dialog"];
 const BODY_REMOVE = ["header", "footer", "aside"];
 
+const TAG = /<[a-z][\w:-]*(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+
+function safeAttributes(html) {
+    return html.replace(TAG, (tag) => tag.replace(/"[^"]*"|'[^']*'/g, (value) => value.replace(/[<>]/g, " ")));
+}
+
 function stripInvisible(html) {
-    return String(html || "")
-        .replace(/<!--[\s\S]*?-->/g, " ")
-        .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " ");
+    return safeAttributes(
+        String(html || "")
+            .replace(/<!--[\s\S]*?-->/g, " ")
+            .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    );
+}
+
+function dropRepeatedLines(text) {
+    const seen = new Set();
+    return text
+        .split("\n")
+        .filter((line) => {
+            const key = line.trim().toLowerCase();
+            if (!key) return true;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        })
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n");
 }
 
 function parseSelector(selector) {
@@ -93,11 +116,11 @@ export function extractPage(html, selectors, removeSelectors) {
         if (!rule) continue;
         const part = findElement(clean, rule);
         if (part !== null) {
-            return { matched: selector.trim(), text: htmlToText(removeElements(part, ALWAYS_REMOVE)) };
+            return { matched: selector.trim(), text: dropRepeatedLines(htmlToText(removeElements(part, ALWAYS_REMOVE))) };
         }
     }
     const body = findElement(clean, { tag: "body", id: "", className: "" }) ?? clean;
-    return { matched: "body", text: htmlToText(removeElements(body, [...ALWAYS_REMOVE, ...BODY_REMOVE])) };
+    return { matched: "body", text: dropRepeatedLines(htmlToText(removeElements(body, [...ALWAYS_REMOVE, ...BODY_REMOVE]))) };
 }
 
 export function pageTitle(html) {

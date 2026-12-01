@@ -3,6 +3,7 @@ import { setSyncResult } from "./store.js";
 import { indexPendingDocuments } from "./documents.js";
 import { pageToChunks } from "./pages.js";
 import { httpError } from "./errors.js";
+import { sitemapPages, isNoIndex, detectLanguage } from "./sitemap.js";
 
 const PARALLEL_PAGES = 4;
 const syncing = new Set();
@@ -61,7 +62,7 @@ async function mapLimit(items, limit, fn) {
     return results;
 }
 
-async function getPageChunks(site) {
+async function listWordPressPages(site) {
     const languages = site.languages.length ? site.languages : [""];
     const pages = [];
     let excluded = 0;
@@ -76,17 +77,38 @@ async function getPageChunks(site) {
             }
         }
     }
+    return { pages, excluded };
+}
+
+async function listPages(site) {
+    if (site.source === "sitemap") {
+        return { pages: await sitemapPages(site, fetchHtml), excluded: 0 };
+    }
+    return listWordPressPages(site);
+}
+
+async function getPageChunks(site) {
+    const { pages, excluded: listedExcluded } = await listPages(site);
+    let noIndex = 0;
     const failed = [];
     const results = await mapLimit(pages, PARALLEL_PAGES, async (page) => {
         try {
-            return pageToChunks(site, { ...page, html: await fetchHtml(site, page.url) });
+            const html = await fetchHtml(site, page.url);
+            if (site.source !== "sitemap") {
+                return pageToChunks(site, { ...page, html });
+            }
+            if (isNoIndex(html)) {
+                noIndex += 1;
+                return [];
+            }
+            return pageToChunks(site, { ...page, lang: detectLanguage(site, html, page.url), html });
         } catch (err) {
             failed.push(page.url);
             console.error(err.message);
             return [];
         }
     });
-    return { pages: pages.length, excluded, failed, chunks: results.flat() };
+    return { pages: pages.length - noIndex, excluded: listedExcluded + noIndex, failed, chunks: results.flat() };
 }
 
 export async function syncSite(site) {
